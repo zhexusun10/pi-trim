@@ -13,7 +13,7 @@ Strip Pi-specific identity and documentation from the system prompt while keepin
 
 [简体中文](docs/README.zh-CN.md) · [Measured results](benchmarks/README.md) · [Source](extensions/index.ts)
 
-![Pi 1.5.0 default system text: 459 to 199 tokens, measured with o200k_base](https://raw.githubusercontent.com/zhexusun10/pi-trim/main/assets/before-after.png)
+![Pi system text in aggressive mode: 459 to 124 tokens, measured with o200k_base](https://raw.githubusercontent.com/zhexusun10/pi-trim/main/assets/before-after.png)
 
 ## Install
 
