@@ -29,7 +29,8 @@ async function withTempAgentDir<T>(fn: (agentDir: string) => Promise<T> | T): Pr
 
 const identity = "You are an expert coding assistant operating inside pi, a coding agent harness.";
 const newIdentity = "You are a coding assistant running inside pi, a coding agent harness.";
-const newPreamble = `${newIdentity} Help users inspect files, run commands, and modify code.`;
+const helperSentence = "Help users inspect files, run commands, and modify code.";
+const newPreamble = `${newIdentity} ${helperSentence}`;
 const docs = "<docs>\nPi documentation (read only when the user asks about pi itself):\n- Main documentation: /opt/pi/README.md\n</docs>";
 const rule = "- You can inspect PI_* environment variables for current model and session details.";
 const fixture = (): SystemMessage => ({
@@ -70,11 +71,12 @@ for (const { version, identity: before, replacement, preamble } of [
     preamble: newPreamble,
   },
 ]) {
-  test(`trims the ${version} preamble in every system message representation`, () => {
+  test(`trims the ${version} identity without dropping the remaining preamble in default mode`, () => {
+    const options = { mode: "default" } as const;
     const expected = replacement + preamble.slice(before.length);
     const change: Change = { section: "Pi identity", before, after: replacement };
     const textChanges: Change[] = [];
-    assert.equal(trimText(preamble, textChanges), expected);
+    assert.equal(trimText(preamble, textChanges, options), expected);
     assert.deepEqual(textChanges, [change]);
     assert.equal(formatDiff(textChanges), `--- Pi identity\n- ${before}\n+ ${replacement}`);
 
@@ -87,17 +89,28 @@ for (const { version, identity: before, replacement, preamble } of [
     for (const [index, message] of messages.entries()) {
       const original = structuredClone(message);
       const changes: Change[] = [];
-      const result = trimSystemMessage(message, changes);
+      const result = trimSystemMessage(message, changes, options);
       assert.deepEqual(result.content, expectedContents[index]);
       if (message.sections) assert.equal(result.sections?.preamble, expected);
       assert.deepEqual(changes, [change]);
       assert.deepEqual(message, original);
       const repeatedChanges: Change[] = [];
-      assert.deepEqual(trimSystemMessage(result, repeatedChanges), result);
+      assert.deepEqual(trimSystemMessage(result, repeatedChanges, options), result);
       assert.deepEqual(repeatedChanges, []);
     }
   });
 }
+
+test("implicit aggressive mode removes only the exact helper sentence after the Pi identity", () => {
+  const customTail = ` Keep this instruction: ${helperSentence}`;
+  const text = newPreamble + customTail;
+  const expected = "You are a coding assistant." + customTail;
+  assert.equal(trimText(text), expected);
+  assert.equal(trimText(helperSentence), helperSentence);
+  assert.equal(trimText(newPreamble + "..."), "You are a coding assistant. " + helperSentence + "...");
+  const message: SystemMessage = { role: "system", content: [{ type: "text", text }], timestamp: 0 };
+  assert.deepEqual(trimSystemMessage(message).content, [{ type: "text", text: expected }]);
+});
 
 test("retains null section deletions and tool additions/removals in mid-session updates", () => {
   const update: SystemMessage = { role: "system", content: "", timestamp: 2, sections: { docs, skills: null }, toolsRemoved: [{ name: "bash" }] };
@@ -190,14 +203,14 @@ test("extension trims the new identity and reports it in request and preview dif
       sections: { preamble: newPreamble, project_context: newPreamble } };
     const user = { role: "user", content: newPreamble, timestamp: 0 };
     const result = handlers.get("context_with_system")!({ messages: [system, user] });
-    assert.equal(result.messages[0].sections.preamble, "You are a coding assistant. Help users inspect files, run commands, and modify code.");
+    assert.equal(result.messages[0].sections.preamble, "You are a coding assistant.");
     assert.equal(result.messages[0].sections.project_context, newPreamble);
     assert.equal(system.sections?.preamble, newPreamble);
     assert.strictEqual(result.messages[1], user);
 
     const notifications: string[] = [];
     const ctx = { hasUI: true, ui: { notify: (text: string) => notifications.push(text) }, getSystemPrompt: () => newPreamble };
-    const expectedDiff = `--- Pi identity\n- ${newIdentity}\n+ You are a coding assistant.`;
+    const expectedDiff = `--- Pi identity\n- ${newPreamble}\n+ You are a coding assistant.`;
     await commands.get("pi-trim").handler("diff", ctx);
     assert.equal(notifications.pop(), expectedDiff);
     await commands.get("pi-trim").handler("status", ctx);
@@ -251,7 +264,7 @@ test("aggressive mode trims recognized XML and legacy tools blocks in plain text
   const xmlChanges: Change[] = [];
   assert.equal(
     trimText(xmlPrompt, xmlChanges, { mode: "aggressive" }),
-    "You are a coding assistant. Help users inspect files, run commands, and modify code.\n\n<rules>\n- Be concise\n</rules>\n\n<cwd>\n/workspace\n</cwd>",
+    "You are a coding assistant.\n\n<rules>\n- Be concise\n</rules>\n\n<cwd>\n/workspace\n</cwd>",
   );
   assert.deepEqual(xmlChanges.map((change) => change.section), ["Pi identity", "Pi tools list", "Pi environment rule", "Pi documentation"]);
 
@@ -324,10 +337,15 @@ test("/pi-trim mode toggles and sets modes, updates previews and requests, and r
       sessionManager: { getBranch: branchEntries },
     };
 
-    // Run a request in default mode first so snapshot is populated.
+    // A fresh session starts in aggressive mode. Switch to default to populate a conservative snapshot.
+    await cmd.handler("status", ctx);
+    assert.match(notifications.pop()!.text, /Mode: aggressive/);
+    await cmd.handler("mode default", ctx);
+    assert.match(notifications.pop()!.text, /mode set to default/);
     const system: SystemMessage = { role: "system", content: "", timestamp: 0, sections: { preamble: newPreamble, tools: pi15Tools, docs } };
     const defaultRes = handlers.get("context_with_system")!({ messages: [system] }, ctx);
     assert.equal(defaultRes.messages[0].sections.tools, pi15Tools);
+    assert.equal(defaultRes.messages[0].sections.preamble, `You are a coding assistant. ${helperSentence}`);
     assert.equal(defaultRes.messages[0].sections.docs, null);
 
     // Toggle mode -> aggressive: invalidates stale snapshot immediately and persists entry.
@@ -378,7 +396,7 @@ test("/pi-trim mode toggles and sets modes, updates previews and requests, and r
     const crlfChanges: Change[] = [];
     assert.equal(
       trimText(crlfPrompt, crlfChanges, { mode: "aggressive" }),
-      "You are a coding assistant. Help users inspect files, run commands, and modify code.\r\n\r\n<cwd>\r\n/workspace\r\n</cwd>",
+      "You are a coding assistant.\r\n\r\n<cwd>\r\n/workspace\r\n</cwd>",
     );
     assert.ok(!formatDiff(crlfChanges).includes("\r"));
 
@@ -387,7 +405,7 @@ test("/pi-trim mode toggles and sets modes, updates previews and requests, and r
     const forcedUpdate: SystemMessage = { role: "system", content: "", timestamp: 2, sections: { tools: pi15Tools } };
     await cmd.handler("mode aggressive", ctx);
     const forcedRes = handlers.get("context_with_system")!({ messages: [forcedHead, forcedUpdate] }, ctx);
-    assert.equal(forcedRes.messages[0].content, "You are a coding assistant. Help users inspect files, run commands, and modify code.");
+    assert.equal(forcedRes.messages[0].content, "You are a coding assistant.");
     assert.equal("tools" in forcedRes.messages[1].sections, false);
 
     // Explicit switch back to default.
@@ -409,7 +427,7 @@ test("/pi-trim mode toggles and sets modes, updates previews and requests, and r
   });
 });
 
-test("/pi-trim mode persists across new sessions via pi-trim.json while branch entries retain precedence", async () => {
+test("/pi-trim mode persists across new sessions via pi-trim.json while branch entries retain precedence", async (t) => {
   await withTempAgentDir(async (agentDir) => {
     const mount = () => {
       const handlers = new Map<string, (event: any, ctx?: any) => any>();
@@ -447,29 +465,36 @@ test("/pi-trim mode persists across new sessions via pi-trim.json while branch e
     session2.handlers.get("session_start")!({ type: "session_start", reason: "resume" }, session2.ctx);
     assert.equal(session2.handlers.get("context_with_system")!({ messages: [sys] }, session2.ctx).messages[0].sections.tools, pi15Tools);
 
-    // Corrupt settings file falls back cleanly to default.
+    // Corrupt settings file falls back cleanly to aggressive mode.
     writeFileSync(join(agentDir, "pi-trim.json"), "{broken json");
     const session3 = mount();
     session3.handlers.get("session_start")!({ type: "session_start", reason: "startup" }, session3.ctx);
-    assert.equal(session3.handlers.get("context_with_system")!({ messages: [sys] }, session3.ctx).messages[0].sections.tools, pi15Tools);
+    assert.equal(session3.handlers.get("context_with_system")!({ messages: [sys] }, session3.ctx).messages[0].sections.tools, null);
 
-    // Symlinked pi-trim.json is ignored and never overwritten.
-    const target = join(agentDir, "target.json");
-    writeFileSync(target, JSON.stringify({ mode: "default" }));
-    writeFileSync(join(agentDir, "pi-trim.json"), JSON.stringify({ mode: "default" }));
-    rmSync(join(agentDir, "pi-trim.json"));
-    symlinkSync(target, join(agentDir, "pi-trim.json"));
-    const session4 = mount();
-    await session4.cmd.handler("mode aggressive", session4.ctx);
-    assert.equal(session4.notifications.at(-1)!.level, "warning");
-    assert.match(session4.notifications.at(-1)!.text, /session only/);
-    assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), { mode: "default" });
+    await t.test("symlinked settings are ignored and never overwritten", async (t) => {
+      const target = join(agentDir, "target.json");
+      writeFileSync(target, JSON.stringify({ mode: "default" }));
+      rmSync(join(agentDir, "pi-trim.json"));
+      try {
+        symlinkSync(target, join(agentDir, "pi-trim.json"));
+      } catch (error) {
+        if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+        t.skip("Windows does not grant permission to create file symlinks");
+        return;
+      }
+      const session4 = mount();
+      assert.equal(session4.handlers.get("context_with_system")!({ messages: [sys] }, session4.ctx).messages[0].sections.tools, null);
+      await session4.cmd.handler("mode aggressive", session4.ctx);
+      assert.equal(session4.notifications.at(-1)!.level, "warning");
+      assert.match(session4.notifications.at(-1)!.text, /Could not save setting/);
+      assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), { mode: "default" });
+    });
   });
 });
 
 test("reports estimates explicitly and never divides by zero", () => {
   assert.match(formatStatus("", "", [], "Preview"), /0.0%/);
   assert.match(formatStatus("abcd", "ab", [], "Preview"), /not provider billing/);
-  assert.match(formatStatus("abcd", "ab", [], "Preview", "aggressive"), /Mode: aggressive/);
+  assert.match(formatStatus("abcd", "ab", [], "Preview"), /Mode: aggressive/);
   assert.equal(formatDiff([]), "No recognized Pi boilerplate removed.");
 });

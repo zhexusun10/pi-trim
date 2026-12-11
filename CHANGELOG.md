@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Start in `aggressive` mode when no saved preference or session-branch mode exists. `/pi-trim mode default` still selects the conservative mode.
+- In `aggressive` mode, also remove `Help users inspect files, run commands, and modify code.` from the recognized Pi preamble.
+- Verify Pi 1.9.0 compatibility and document the full trimmed prompt: 459 → 124 tokens in `aggressive` mode.
+
 ## 0.3.1
 
 - Persist `/pi-trim mode` across new Pi sessions in `pi-trim.json` inside `getAgentDir()` (`~/.pi/agent/pi-trim.json` or `$PI_CODING_AGENT_DIR/pi-trim.json`), while keeping explicit session-branch `pi-trim-mode` entries higher priority on resume and tree navigation.

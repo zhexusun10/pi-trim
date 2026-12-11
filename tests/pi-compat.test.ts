@@ -24,7 +24,14 @@ const knownIdentities = [
   },
 ];
 
-test("trims the installed Pi's generated default prompt without changing project instructions", () => {
+const helperSentence = " Help users inspect files, run commands, and modify code.";
+
+function aggressivePreamble(preamble: string, identity: (typeof knownIdentities)[number]): string {
+  const suffix = preamble.slice(identity.before.length);
+  return identity.after + (suffix === helperSentence ? "" : suffix);
+}
+
+test("trims the installed Pi's prompt in default mode without changing project instructions", () => {
   const state = buildSystemPromptState({
     cwd: "/workspace",
     toolSnippets: { read: "Read a file" },
@@ -38,7 +45,7 @@ test("trims the installed Pi's generated default prompt without changing project
   const message = { role: "system" as const, ...state, timestamp: 0 };
   const original = structuredClone(message);
   const changes: Change[] = [];
-  const result = trimSystemMessage(message, changes);
+  const result = trimSystemMessage(message, changes, { mode: "default" });
 
   assert.equal(result.sections?.preamble, identity.after + sections.preamble.slice(identity.before.length));
   assert.equal(result.sections?.docs, null);
@@ -66,9 +73,9 @@ test("trims the installed Pi's generated default prompt in aggressive mode while
     assert.ok(identity, `Unrecognized Pi preamble: ${sections.preamble}`);
     const message = { role: "system" as const, ...state, timestamp: 0 };
     const changes: Change[] = [];
-    const result = trimSystemMessage(message, changes, { mode: "aggressive" });
+    const result = trimSystemMessage(message, changes);
 
-    assert.equal(result.sections?.preamble, identity.after + sections.preamble.slice(identity.before.length));
+    assert.equal(result.sections?.preamble, aggressivePreamble(sections.preamble, identity));
     assert.equal(result.sections?.docs, null);
     assert.equal(result.sections?.tools, null);
     for (const name of ["rules", "cwd", "addendum", "project_context"]) {
@@ -106,6 +113,7 @@ test("restores /pi-trim mode across SessionManager tree branches, compaction, an
 
     let instance = mount();
     const rootUserId = sm.appendMessage({ role: "user", content: "hi", timestamp: 1 });
+    await instance.cmd.handler("mode default", instance.ctx);
     await instance.cmd.handler("mode aggressive", instance.ctx);
     const aggressiveBranchId = sm.appendMessage({ role: "user", content: "turn 2", timestamp: 2 });
     await instance.cmd.handler("mode default", instance.ctx);
@@ -164,9 +172,9 @@ test("Pi sends the trimmed prompt to a local faux provider", () => {
     const originalPreamble: string = buildSystemPromptState({ cwd: dir }).sections.preamble;
     const identity = knownIdentities.find(({ before }) => originalPreamble.startsWith(before));
     assert.ok(identity, `Unrecognized Pi preamble: ${originalPreamble}`);
-    assert.equal(received.preamble, identity.after + originalPreamble.slice(identity.before.length));
+    assert.equal(received.preamble, aggressivePreamble(originalPreamble, identity));
     assert.equal(received.docs, null);
-    assert.match(received.toolsSection, piToolsFooterPattern);
+    assert.equal(received.toolsSection, null);
     assert.equal(received.addendum, "<addendum>\nKeep this custom instruction about pi.\n</addendum>");
     assert.deepEqual(received.tools, ["read", "bash", "edit", "write"]);
   } finally {
@@ -248,31 +256,31 @@ test("Pi RPC session persists /pi-trim mode across new_session and fresh Pi proc
     const cmds = await rpc.nextEvent((e) => e.type === "response" && e.id === "cmds", "get_commands");
     assert.ok(cmds.data.commands.some((c: any) => c.name === "pi-trim"));
 
-    // Turn 1 (default): <tools> and Pi's tools footer are present.
+    // Fresh sessions start in aggressive mode; the tool declarations stay intact.
     const t1 = await rpc.runPromptAndReadPayload("turn 1");
-    assert.match(t1.toolsSection, piToolsFooterPattern);
+    assert.equal(t1.toolsSection, null);
+    assert.equal(t1.docs, null);
     assert.deepEqual(t1.tools, ["read", "bash", "edit", "write"]);
 
-    // Switch to aggressive mode via /pi-trim mode.
-    rpc.send({ type: "prompt", id: "mode1", message: "/pi-trim mode" });
-    const notify1 = await rpc.nextEvent((e) => e.type === "extension_ui_request" && e.method === "notify", "notify aggressive");
-    assert.match(notify1.message, /mode set to aggressive/);
-    await rpc.nextEvent((e) => e.type === "response" && e.id === "mode1", "mode1 response");
-
-    // Turn 2 (aggressive): <tools> and Additional tools may be available. are stripped; tool declarations remain.
-    const t2 = await rpc.runPromptAndReadPayload("turn 2");
-    assert.equal(t2.toolsSection, null);
-    assert.equal(t2.docs, null);
-    assert.deepEqual(t2.tools, ["read", "bash", "edit", "write"]);
-
-    // /pi-trim status reflects last request in aggressive mode.
+    // /pi-trim status reflects the last request in aggressive mode.
     rpc.send({ type: "prompt", id: "status1", message: "/pi-trim status" });
     const statusNotify = await rpc.nextEvent((e) => e.type === "extension_ui_request" && e.method === "notify", "notify status");
     assert.match(statusNotify.message, /Mode: aggressive/);
     assert.match(statusNotify.message, /Pi tools list/);
     await rpc.nextEvent((e) => e.type === "response" && e.id === "status1", "status1 response");
 
-    // new_session keeps the persisted aggressive mode.
+    // Toggle to the conservative mode: <tools> and Pi's tools footer are present.
+    rpc.send({ type: "prompt", id: "mode1", message: "/pi-trim mode" });
+    const notify1 = await rpc.nextEvent((e) => e.type === "extension_ui_request" && e.method === "notify", "notify default");
+    assert.match(notify1.message, /mode set to default/);
+    await rpc.nextEvent((e) => e.type === "response" && e.id === "mode1", "mode1 response");
+    const t2 = await rpc.runPromptAndReadPayload("turn 2");
+    assert.match(t2.toolsSection, piToolsFooterPattern);
+    assert.deepEqual(t2.tools, ["read", "bash", "edit", "write"]);
+
+    // Switch back and verify new_session keeps the persisted aggressive mode.
+    rpc.send({ type: "prompt", id: "aggressive1", message: "/pi-trim mode aggressive" });
+    await rpc.nextEvent((e) => e.type === "response" && e.id === "aggressive1", "aggressive1 response");
     rpc.send({ type: "new_session", id: "new1" });
     const newRes = await rpc.nextEvent((e) => e.type === "response" && e.id === "new1", "new_session");
     assert.equal(newRes.success, true);

@@ -18,9 +18,10 @@ for (const name of ["read", "bash", "edit", "write"]) {
 }
 const sections = buildSystemPromptSections({ cwd: "/workspace", toolSnippets, toolGuidelines });
 for (const key of Object.keys(sections)) sections[key] = sections[key].replaceAll(packageRoot, "/opt/pi");
+if (sections.docs) sections.docs = sections.docs.replaceAll("\\", "/");
 const original = { role: "system" as const, content: "", sections, timestamp: 0 };
 const changes: Change[] = [];
-const trimmed = trimSystemMessage(original, changes);
+const trimmed = trimSystemMessage(original, changes, { mode: "default" });
 const aggressiveChanges: Change[] = [];
 const aggressiveTrimmed = trimSystemMessage(original, aggressiveChanges, { mode: "aggressive" });
 const before = systemText(original);

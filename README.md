@@ -2,14 +2,14 @@
 
 **Less Pi in Pi.**
 
-Strip Pi-specific identity and documentation from the system prompt—and optionally Pi's `<tools>` summary list with `/pi-trim mode`—while keeping the coding assistant, tool schemas, `<rules>`, and your instructions intact.
+Strip Pi-specific identity and documentation from the system prompt while keeping the coding assistant, tool schemas, `<rules>`, and your instructions intact. The `aggressive` mode used by default also removes Pi's `<tools>` summary and its stock helper sentence.
 
-**Compatible with Pi 1.5.0** and earlier supported Pi versions (`1.0.0`, `1.4.0`). Cuts Pi 1.5.0 default system text by **56.6%** (`459 → 199` tokens) in `default` mode and **70.4%** (`459 → 136` tokens) in `aggressive` mode.
+**Works with Pi 1.9.0 out of the box.** No configuration is needed for a fresh install. The default `aggressive` mode cuts Pi 1.9.0's default system text from **459 to 124 tokens (73.0%)**. The conservative `default` mode cuts it to 199 tokens (56.6%).
 
 [![CI](https://github.com/zhexusun10/pi-trim/actions/workflows/ci.yml/badge.svg)](https://github.com/zhexusun10/pi-trim/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/pi-trim)](https://www.npmjs.com/package/pi-trim)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Pi 1.5.0](https://img.shields.io/badge/Pi-1.5.0-blue.svg)](https://pi.dev)
+[![Pi 1.9.0](https://img.shields.io/badge/Pi-1.9.0-blue.svg)](https://pi.dev)
 
 [简体中文](docs/README.zh-CN.md) · [Measured results](benchmarks/README.md) · [Source](extensions/index.ts)
 
@@ -17,7 +17,13 @@ Strip Pi-specific identity and documentation from the system prompt—and option
 
 ## Install
 
-Install from npm:
+Install the latest code directly from GitHub:
+
+```bash
+pi install git:github.com/zhexusun10/pi-trim
+```
+
+Or install the published npm version:
 
 ```bash
 pi install npm:pi-trim
@@ -25,13 +31,7 @@ pi install npm:pi-trim
 pi update npm:pi-trim
 ```
 
-Or install directly from GitHub:
-
-```bash
-pi install git:github.com/zhexusun10/pi-trim
-```
-
-Then start a new Pi process, or run `/reload` in an existing session.
+Restart Pi or run `/reload`. With no saved mode, `aggressive` is already active; run `/pi-trim status` to check.
 
 ## What changes?
 
@@ -48,9 +48,31 @@ Pi already keeps its default prompt small. In `default` mode, `pi-trim` removes 
 
 Tool descriptions and schemas, other rules, project instructions, skills, addenda, custom sections, and conversation messages remain intact. A user-defined docs section with different contents is preserved. This is a targeted transformation, not a filter for every occurrence of `pi` or `docs`.
 
-Need even leaner prompts? Run `/pi-trim mode` to switch to `aggressive` mode, which also removes Pi's `<tools>` summary list (including `Additional tools may be available.`) from the system prompt because tool names, descriptions, and schemas are already declared via the API's tool definitions. `<rules>` and custom `<tools>` sections with non-Pi contents are preserved.
+With no saved preference or session-branch setting, pi-trim starts in `aggressive` mode. It also removes Pi's `<tools>` summary list (including `Additional tools may be available.`) and the stock `Help users inspect files, run commands, and modify code.` sentence from the Pi preamble. API tool definitions, `<rules>`, and custom `<tools>` sections are preserved. Run `/pi-trim mode default` to keep the summary and helper sentence.
 
 You can still ask the model about Pi, but its automatic documentation pointers are gone. Provide the relevant paths or links yourself when doing Pi SDK or extension work.
+
+## Trimmed system prompt
+
+Here is the full Pi 1.9.0 system text after trimming in `aggressive` mode, with the default read/bash/edit/write tools and no project instructions, skills, or addenda. `/workspace` stands in for the actual working directory. API tool definitions are sent separately.
+
+```text
+You are a coding assistant.
+
+<rules>
+- Use bash for file operations like ls, rg, find
+- Use read to examine files instead of cat or sed.
+- Use edit for targeted changes. Batch changes to one file in a single call.
+- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.
+- Use write only for new files or complete rewrites.
+- Be concise in your responses
+- Show file paths clearly when working with files
+</rules>
+
+<cwd>
+/workspace
+</cwd>
+```
 
 ## Inspect and configure
 
@@ -72,11 +94,11 @@ The animation is an illustrated command demo, not a recording of a live model se
 
 ## Measured prompt reduction
 
-| Pi 1.5.0 default system text | Tokens |
+| Pi 1.9.0 default system text | Tokens |
 | --- | ---: |
 | Before | 459 |
 | After (`default` mode) | 199 (-56.6%) |
-| After (`aggressive` mode, also strips `<tools>`) | **136 (-70.4%)** |
+| After (`aggressive` mode) | **124 (-73.0%)** |
 
 Measured using `gpt-tokenizer` 4.0.0, `o200k_base`, with default read/bash/edit/write tool snippets and guidelines. Installation paths are normalized to `/opt/pi`, and the working directory to `/workspace`. No project instructions, skills, or addenda. Tool schemas and provider formatting are excluded.
 
@@ -106,7 +128,7 @@ The extension hooks `context_with_system` before each model call. It clones reco
 
 The extension itself makes **no network requests, telemetry, or model calls**, and never patches Pi installation files or rewrites Pi's transcript. System-prompt trimming runs purely in memory; only `/pi-trim mode` saves and reads its mode preference in `pi-trim.json` inside your Pi agent directory (`~/.pi/agent/pi-trim.json` or `$PI_CODING_AGENT_DIR/pi-trim.json`). Pi's own behavior and installation operations are separate.
 
-The generated default prompts of **Pi 1.0.0, 1.4.0, and 1.5.0** are tested with Node.js 22.19+. The manifest follows [Pi's host-provided peer dependency convention](https://pi.dev/docs/latest/packages); it does not bundle Pi. Earlier Pi versions without `context_with_system` are unsupported. Upstream prompt changes may require new matching rules; unknown content passes through.
+The generated default prompts of **Pi 1.0.0, 1.4.0, 1.5.0, and 1.9.0** are tested with Node.js 22.19+. The manifest follows [Pi's host-provided peer dependency convention](https://pi.dev/docs/latest/packages); it does not bundle Pi. Earlier Pi versions without `context_with_system` are unsupported. Upstream prompt changes may require new matching rules; unknown content passes through.
 
 ## Update and remove
 

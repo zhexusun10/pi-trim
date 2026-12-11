@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
+  DEFAULT_TRIM_MODE,
   formatDiff,
   formatStatus,
   systemText,
@@ -20,8 +21,8 @@ function isTrimMode(value: unknown): value is TrimMode {
 
 function describeMode(mode: TrimMode): string {
   return mode === "aggressive"
-    ? "also strips Pi <tools> list; tool schemas stay intact"
-    : "strips Pi identity, docs, and PI_* env rule; keeps <tools>";
+    ? "also strips Pi <tools> list and helper sentence; tool schemas stay intact"
+    : "strips Pi identity, docs, and PI_* env rule; keeps <tools> and helper sentence";
 }
 
 function settingsPath(): string {
@@ -41,7 +42,7 @@ function readSavedModeRaw(): TrimMode | undefined {
 }
 
 function readSavedMode(): TrimMode {
-  return readSavedModeRaw() ?? "default";
+  return readSavedModeRaw() ?? DEFAULT_TRIM_MODE;
 }
 
 function saveMode(mode: TrimMode): { ok: true } | { ok: false; error: string } {
@@ -140,8 +141,8 @@ export default function piTrim(pi: ExtensionAPI) {
       }
       if (action.toLowerCase() !== "mode") return null;
       const items = [
-        { value: "mode default", label: "default", description: "Keep Pi <tools> list" },
-        { value: "mode aggressive", label: "aggressive", description: "Also strip Pi <tools> list" },
+        { value: "mode default", label: "default", description: "Keep Pi <tools> list and helper sentence" },
+        { value: "mode aggressive", label: "aggressive", description: "Also strip Pi <tools> list and helper sentence" },
       ].filter((item) => item.label.startsWith(target.toLowerCase()));
       return items.length > 0 ? items : null;
     },

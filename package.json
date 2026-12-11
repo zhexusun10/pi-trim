@@ -1,6 +1,6 @@
 {
   "name": "pi-trim",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Pi coding agent extension that trims Pi-specific identity, documentation, and optionally the <tools> summary list from the system prompt to reduce context usage.",
   "type": "module",
   "license": "MIT",
@@ -44,12 +44,12 @@
     "node": ">=22.19.0"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-ai": "*"
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.5.0",
-    "@earendil-works/pi-ai": "1.5.0",
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
     "@types/node": "^22.0.0",
     "gpt-tokenizer": "4.0.0",
     "tsx": "4.23.15",

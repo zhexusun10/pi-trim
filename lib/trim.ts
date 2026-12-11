@@ -1,6 +1,7 @@
 import type { SystemMessage } from "@earendil-works/pi-ai";
 
 export type TrimMode = "default" | "aggressive";
+export const DEFAULT_TRIM_MODE: TrimMode = "aggressive";
 
 export interface TrimOptions {
   mode?: TrimMode;
@@ -22,6 +23,7 @@ const identityReplacements = [
     after: "You are a coding assistant.",
   },
 ];
+const assistantHelpSentence = /^ Help users inspect files, run commands, and modify code\.(?=\s|$)/;
 const environmentRule = /^- You can inspect PI_\* environment variables for current model and session details\.?\r?\n?/gm;
 const docsPrefix = /^\s*(?:<docs>\s*)?Pi documentation \(read only/;
 const toolsFooter =
@@ -35,11 +37,13 @@ const legacyToolsPattern = new RegExp(
   "m",
 );
 
-function trimPreamble(text: string, changes: Change[]): string {
+function trimPreamble(text: string, changes: Change[], mode: TrimMode): string {
   const identity = identityReplacements.find(({ before }) => text.startsWith(before));
   if (!identity) return text;
-  changes.push({ section: "Pi identity", ...identity });
-  return identity.after + text.slice(identity.before.length);
+  const suffix = text.slice(identity.before.length);
+  const help = mode === "aggressive" ? suffix.match(assistantHelpSentence)?.[0] ?? "" : "";
+  changes.push({ section: "Pi identity", before: identity.before + help, after: identity.after });
+  return identity.after + suffix.slice(help.length);
 }
 
 function trimRules(text: string, changes: Change[]): string {
@@ -51,8 +55,8 @@ function trimRules(text: string, changes: Change[]): string {
 
 /** Only transform recognized top-level Pi sections; nested project text stays opaque. */
 export function trimText(text: string, changes: Change[] = [], options: TrimOptions = {}): string {
-  const mode = options.mode ?? "default";
-  let result = trimPreamble(text, changes);
+  const mode = options.mode ?? DEFAULT_TRIM_MODE;
+  let result = trimPreamble(text, changes, mode);
   let removedTrailingBlock = false;
   result = result.replace(
     /^<([a-z][a-z0-9_-]*)>\r?\n[\s\S]*?^<\/\1>(\r?\n\r?\n|\r?\n)?/gm,
@@ -91,7 +95,7 @@ export function trimText(text: string, changes: Change[] = [], options: TrimOpti
 
 /** Clone system messages so Pi's stored transcript and tool declarations stay intact. */
 export function trimSystemMessage(message: SystemMessage, changes: Change[] = [], options: TrimOptions = {}): SystemMessage {
-  const mode = options.mode ?? "default";
+  const mode = options.mode ?? DEFAULT_TRIM_MODE;
   const content = typeof message.content === "string"
     ? trimText(message.content, changes, options)
     : message.content.map((block) => ({ ...block, text: trimText(block.text, changes, options) }));
@@ -107,7 +111,7 @@ export function trimSystemMessage(message: SystemMessage, changes: Change[] = []
         changes.push({ section: "Pi tools list", before: text, after: "" });
         sections[name] = null;
       } else if (name === "preamble") {
-        sections[name] = trimPreamble(text, changes);
+        sections[name] = trimPreamble(text, changes, mode);
       } else if (name === "rules") {
         sections[name] = trimRules(text, changes);
       }
@@ -128,7 +132,7 @@ export function formatStatus(
   after: string,
   changes: Change[],
   scope: string,
-  mode: TrimMode = "default",
+  mode: TrimMode = DEFAULT_TRIM_MODE,
 ): string {
   const original = [...before].length;
   const remaining = [...after].length;
@@ -136,8 +140,8 @@ export function formatStatus(
   const percent = original ? (removed / original * 100).toFixed(1) : "0.0";
   const estimate = (text: string) => Math.ceil(text.length / 4).toLocaleString("en-US");
   const modeSummary = mode === "aggressive"
-    ? "aggressive (also strips Pi <tools> list)"
-    : "default (keeps Pi <tools> list)";
+    ? "aggressive (also strips Pi <tools> list and helper sentence)"
+    : "default (keeps Pi <tools> list and helper sentence)";
   return [
     "pi-trim active — Less Pi in Pi.",
     `Mode: ${modeSummary}`,
